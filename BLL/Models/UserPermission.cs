@@ -24,3 +24,18 @@ public class SACPermissionItem
     public bool IsAllow { get; set; }
     public bool IsChanged { get; set; }
 }
+
+
+public class ReportPermissionItem
+{
+    public int RepID { get; set; }
+    public string Name { get; set; } = "";
+    public string FullName { get; set; } = "";
+    public int ParentID { get; set; }
+    public bool IsRep { get; set; }
+    public int RepType { get; set; }
+    public string RepCode { get; set; } = "";
+    public string DisplayText => string.IsNullOrWhiteSpace(RepCode) ? Name : $"{RepCode} - {Name}";
+    public bool IsAllow { get; set; }
+    public bool IsChanged { get; set; }
+}
