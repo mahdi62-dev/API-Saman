@@ -20,7 +20,16 @@ public class FormSetting
 
         var dalData = new DataService();
         var dt = dalData.GetDataTableBySP(CSet.cnStringERP, com, "spFormSetting");
-        return _appConvertDtToList.ConvertDataTable<Models.Form>(dt);
+        var list = _appConvertDtToList.ConvertDataTable<Models.Form>(dt);
+        foreach (var form in list)
+        {
+            if (form.ID == 102 && string.IsNullOrWhiteSpace(form.DName)) form.DName = "پذیرش DayCare - پیش‌فرض";
+            if (form.ID == 103 && string.IsNullOrWhiteSpace(form.DName)) form.DName = "پذیرش بستری - پیش‌فرض";
+            if (form.ID == 104 && string.IsNullOrWhiteSpace(form.DName)) form.DName = "پذیرش اتاق عمل - پیش‌فرض";
+            if (form.ID == 201 && string.IsNullOrWhiteSpace(form.DName)) form.DName = "تکمیلی DayCare - پیش‌فرض";
+            if (string.IsNullOrWhiteSpace(form.DName)) form.DName = string.IsNullOrWhiteSpace(form.Name) ? $"فرم {form.ID}" : form.Name;
+        }
+        return list;
     }
 
     /// <summary>

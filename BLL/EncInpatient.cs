@@ -203,6 +203,252 @@ SELECT
         return _convert.ConvertDataTable<InpatientDepositPolicy>(dt).FirstOrDefault() ?? new InpatientDepositPolicy();
     }
 
+    public string RequestDeposit(int encID, int wardID, int roomID, int bedID, int bedClassID, long depositAmount, bool depositRequired, int userPersID)
+    {
+        if (encID <= 0) return "کد پذیرش نامعتبر است.";
+        if (wardID <= 0 || roomID <= 0 || bedID <= 0) return "بخش، اتاق و تخت/صندلی برای درخواست ودیعه الزامی است.";
+        if (!depositRequired || depositAmount <= 0) return "برای تخت/صندلی انتخاب‌شده ودیعه الزامی تعریف نشده است.";
+
+        var com = new SqlCommand();
+        AddParam(com, "@EncID", encID);
+        AddParam(com, "@WardID", wardID);
+        AddParam(com, "@RoomID", roomID);
+        AddParam(com, "@BedID", bedID);
+        AddParam(com, "@BedClassID", bedClassID);
+        AddParam(com, "@DepositAmount", depositAmount);
+        AddParam(com, "@UserPersID", userPersID);
+
+        const string tsql = @"
+DECLARE @Now NCHAR(16) = dbo.SCurdatetime();
+DECLARE @DepID INT = 7;
+
+IF NOT EXISTS (SELECT 1 FROM dbo.Enc WHERE EncID = @EncID AND ISNULL(IsCancel,0)=0 AND ISNULL(EncType,0) IN (1,2) AND ISNULL(EncStatus,0) NOT IN (4,5,27,28))
+BEGIN
+    SELECT N'پذیرش معتبر برای درخواست ودیعه پیدا نشد.' AS Result;
+    RETURN;
+END
+
+SELECT TOP 1 @DepID = ISNULL(w.DepID, 7)
+FROM dbo.InpBed b
+INNER JOIN dbo.InpRoom r ON r.RoomID = b.RoomID
+INNER JOIN dbo.InpWard w ON w.WardID = r.WardID
+WHERE b.BedID = @BedID AND r.RoomID = @RoomID AND w.WardID = @WardID;
+
+IF @@ROWCOUNT = 0
+BEGIN
+    SELECT N'ارتباط بخش، اتاق و تخت/صندلی معتبر نیست.' AS Result;
+    RETURN;
+END
+
+IF EXISTS
+(
+    SELECT 1
+    FROM dbo.InpBed b
+    WHERE b.BedID = @BedID
+      AND (ISNULL(b.IsActive,0)=0 OR ISNULL(b.BedStatus,0) NOT IN (0,2))
+)
+BEGIN
+    SELECT N'تخت/صندلی انتخاب‌شده آزاد یا قابل رزرو نیست.' AS Result;
+    RETURN;
+END
+
+IF EXISTS
+(
+    SELECT 1
+    FROM dbo.EncInpatient ei
+    INNER JOIN dbo.Enc e2 ON e2.EncID = ei.EncID
+    WHERE ei.BedID = @BedID
+      AND ei.EncID <> @EncID
+      AND ISNULL(e2.IsCancel,0)=0
+      AND ISNULL(e2.EncStatus,0) NOT IN (4,5,27,28)
+      AND ISNULL(ei.PreAdmissionStatus,0) NOT IN (5)
+)
+BEGIN
+    SELECT N'تخت/صندلی انتخاب‌شده برای بیمار دیگری اشغال یا رزرو شده است.' AS Result;
+    RETURN;
+END
+
+-- اگر از تست‌ها/نسخه‌های قبلی مقدار ظاهری ودیعه داخل EncInpatient مانده باشد
+-- ولی هیچ قبض Cash واقعی برای همین EncID وجود نداشته باشد، آن مقدار نباید مانع ثبت درخواست جدید شود.
+IF EXISTS
+(
+    SELECT 1
+    FROM dbo.EncInpatient
+    WHERE EncID = @EncID
+      AND (ISNULL(DepositPaidAmount,0) > 0 OR ISNULL(DepositCashID,0) > 0 OR ISNULL(FinancialConfirm,0) = 1)
+)
+AND NOT EXISTS
+(
+    SELECT 1
+    FROM dbo.Cash
+    WHERE EncID = @EncID
+      AND CashType = 2
+      AND ISNULL(PayAmount,0) <> 0
+)
+BEGIN
+    UPDATE dbo.EncInpatient
+       SET DepositPaidAmount = 0,
+           DepositCashID = 0,
+           FinancialConfirm = 0,
+           FinancialConfirmDate = NULL,
+           FinancialConfirmUserPersID = 0,
+           UserPersID = @UserPersID,
+           ActionDate = @Now
+     WHERE EncID = @EncID;
+END
+
+IF EXISTS
+(
+    SELECT 1
+    FROM dbo.EncInpatient
+    WHERE EncID = @EncID
+      AND (ISNULL(DepositPaidAmount,0) > 0 OR ISNULL(DepositCashID,0) > 0 OR ISNULL(FinancialConfirm,0) = 1)
+      AND (ISNULL(BedID,0) <> @BedID OR ISNULL(DepositAmount,0) <> @DepositAmount)
+)
+BEGIN
+    SELECT N'برای این پذیرش قبلاً پرداخت/تأیید ودیعه واقعی ثبت شده است؛ تغییر تخت یا مبلغ ودیعه باید از مسیر مالی/استرداد انجام شود.' AS Result;
+    RETURN;
+END
+
+IF EXISTS (SELECT 1 FROM dbo.EncInpatient WHERE EncID = @EncID)
+BEGIN
+    UPDATE dbo.EncInpatient
+       SET WardID = @WardID,
+           RoomID = @RoomID,
+           BedID = @BedID,
+           BedClass = @BedClassID,
+           DepositRequired = 1,
+           DepositAmount = @DepositAmount,
+           DepositPaidAmount = CASE WHEN ISNULL(BedID,0) <> @BedID OR ISNULL(DepositAmount,0) <> @DepositAmount THEN 0 ELSE ISNULL(DepositPaidAmount,0) END,
+           DepositCashID = CASE WHEN ISNULL(BedID,0) <> @BedID OR ISNULL(DepositAmount,0) <> @DepositAmount THEN 0 ELSE ISNULL(DepositCashID,0) END,
+           FinancialConfirm = CASE WHEN ISNULL(BedID,0) <> @BedID OR ISNULL(DepositAmount,0) <> @DepositAmount THEN 0 ELSE ISNULL(FinancialConfirm,0) END,
+           BedReservationDate = CASE WHEN ISNULL(BedReservationDate,N'') = N'' THEN @Now ELSE BedReservationDate END,
+           PreAdmissionStatus = CASE WHEN ISNULL(DepositPaidAmount,0) >= @DepositAmount THEN 22 ELSE 21 END,
+           UserPersID = @UserPersID,
+           ActionDate = @Now,
+           CenterID = CASE WHEN ISNULL(CenterID,0)=0 THEN 1 ELSE CenterID END
+     WHERE EncID = @EncID;
+END
+ELSE
+BEGIN
+    INSERT INTO dbo.EncInpatient
+    (EncID, WardID, RoomID, BedID, BedClass, DepositRequired, DepositAmount, DepositPaidAmount, DepositCashID, FinancialConfirm, BedReservationDate, PreAdmissionStatus, UserPersID, ActionDate, CenterID)
+    VALUES
+    (@EncID, @WardID, @RoomID, @BedID, @BedClassID, 1, @DepositAmount, 0, 0, 0, @Now, 21, @UserPersID, @Now, 1);
+END
+
+UPDATE dbo.InpBed
+   SET BedStatus = 2,
+       UserPersID = @UserPersID,
+       ActionDate = @Now
+ WHERE BedID = @BedID;
+
+UPDATE dbo.Enc
+   SET DepID = @DepID,
+       EncStatus = CASE WHEN ISNULL(EncStatus,0) IN (0,1) THEN 1 ELSE EncStatus END,
+       PersID = CASE WHEN ISNULL(PersID,0)=0 THEN @UserPersID ELSE PersID END
+ WHERE EncID = @EncID;
+
+SELECT N'درخواست ودیعه ثبت شد و بیمار در صف صندوق ودیعه قرار گرفت.' AS Result;";
+
+        var dt = new DataService().GetDataTableByText(CSet.cnStringHIS, com, tsql);
+        return dt.Rows.Count > 0 ? dt.Rows[0]["Result"].ToString() ?? "درخواست ودیعه ثبت شد." : "درخواست ودیعه ثبت شد.";
+    }
+
+    public string CancelDepositRequest(int encID, int userPersID)
+    {
+        if (encID <= 0) return "کد پذیرش نامعتبر است.";
+
+        var com = new SqlCommand();
+        AddParam(com, "@EncID", encID);
+        AddParam(com, "@UserPersID", userPersID);
+
+        const string tsql = @"
+DECLARE @Now NCHAR(16) = dbo.SCurdatetime();
+DECLARE @BedID INT = 0,
+        @DepositPaidAmount BIGINT = 0,
+        @DepositCashID INT = 0,
+        @FinancialConfirm BIT = 0,
+        @PreAdmissionStatus INT = 0;
+
+SELECT TOP 1
+    @BedID = ISNULL(BedID, 0),
+    @DepositPaidAmount = ISNULL(DepositPaidAmount, 0),
+    @DepositCashID = ISNULL(DepositCashID, 0),
+    @FinancialConfirm = ISNULL(FinancialConfirm, 0),
+    @PreAdmissionStatus = ISNULL(PreAdmissionStatus, 0)
+FROM dbo.EncInpatient
+WHERE EncID = @EncID;
+
+IF @@ROWCOUNT = 0
+BEGIN
+    SELECT N'درخواست ودیعه‌ای برای این پذیرش پیدا نشد.' AS Result;
+    RETURN;
+END
+
+IF @DepositPaidAmount > 0 OR @DepositCashID > 0 OR @FinancialConfirm = 1
+BEGIN
+    SELECT N'برای این پذیرش پرداخت/تأیید مالی ثبت شده است؛ لغو درخواست ودیعه و آزادسازی تخت باید از مسیر مالی/استرداد انجام شود.' AS Result;
+    RETURN;
+END
+
+IF @PreAdmissionStatus NOT IN (20, 21, 22)
+BEGIN
+    SELECT N'وضعیت پذیرش اجازه لغو درخواست ودیعه را نمی‌دهد.' AS Result;
+    RETURN;
+END
+
+UPDATE dbo.EncInpatient
+   SET WardID = 0,
+       RoomID = 0,
+       BedID = 0,
+       BedClass = 0,
+       DepositRequired = 0,
+       DepositAmount = 0,
+       DepositPaidAmount = 0,
+       DepositCashID = 0,
+       FinancialConfirm = 0,
+       FinancialConfirmDate = NULL,
+       FinancialConfirmUserPersID = 0,
+       BedReservationDate = NULL,
+       BedReservationExpireDate = NULL,
+       PreAdmissionStatus = 1,
+       UserPersID = @UserPersID,
+       ActionDate = @Now
+ WHERE EncID = @EncID;
+
+IF @BedID > 0
+   AND NOT EXISTS
+   (
+        SELECT 1
+        FROM dbo.EncInpatient ei
+        INNER JOIN dbo.Enc e2 ON e2.EncID = ei.EncID
+        WHERE ei.BedID = @BedID
+          AND ei.EncID <> @EncID
+          AND ISNULL(e2.IsCancel,0)=0
+          AND ISNULL(e2.EncStatus,0) NOT IN (4,5,27,28)
+          AND ISNULL(ei.PreAdmissionStatus,0) NOT IN (5)
+   )
+BEGIN
+    UPDATE dbo.InpBed
+       SET BedStatus = 0,
+           UserPersID = @UserPersID,
+           ActionDate = @Now
+     WHERE BedID = @BedID
+       AND ISNULL(BedStatus,0) = 2;
+END
+
+UPDATE dbo.Enc
+   SET EncStatus = CASE WHEN ISNULL(EncStatus,0) IN (20,21,22) THEN 1 ELSE EncStatus END,
+       PersID = CASE WHEN ISNULL(PersID,0)=0 THEN @UserPersID ELSE PersID END
+ WHERE EncID = @EncID;
+
+SELECT N'درخواست ودیعه لغو شد و تخت/صندلی رزرو شده آزاد شد.' AS Result;";
+
+        var dt = new DataService().GetDataTableByText(CSet.cnStringHIS, com, tsql);
+        return dt.Rows.Count > 0 ? dt.Rows[0]["Result"].ToString() ?? "درخواست ودیعه لغو شد." : "درخواست ودیعه لغو شد.";
+    }
+
     public string RegisterDepositPayment(int encID, long paidAmount, int cashID, int userPersID)
     {
         if (encID <= 0) return "کد پذیرش نامعتبر است.";
@@ -220,19 +466,26 @@ DECLARE @Now NCHAR(16) = dbo.SCurdatetime();
 UPDATE dbo.EncInpatient
 SET DepositPaidAmount = ISNULL(DepositPaidAmount, 0) + @PaidAmount,
     DepositCashID = CASE WHEN @CashID > 0 THEN @CashID ELSE DepositCashID END,
-    FinancialConfirm = 1,
-    FinancialConfirmDate = @Now,
-    FinancialConfirmUserPersID = @UserPersID,
-    PreAdmissionStatus = CASE WHEN ISNULL(PreAdmissionStatus, 0) IN (20,21) THEN 22 ELSE PreAdmissionStatus END,
     UserPersID = @UserPersID,
     ActionDate = @Now
 WHERE EncID = @EncID;
 
-UPDATE dbo.Enc
-SET EncStatus = CASE WHEN EncStatus IN (20,21) THEN 22 ELSE EncStatus END
+UPDATE dbo.EncInpatient
+SET FinancialConfirm = CASE WHEN ISNULL(DepositPaidAmount, 0) >= ISNULL(DepositAmount, 0) AND ISNULL(DepositAmount, 0) > 0 THEN 1 ELSE 0 END,
+    FinancialConfirmDate = CASE WHEN ISNULL(DepositPaidAmount, 0) >= ISNULL(DepositAmount, 0) AND ISNULL(DepositAmount, 0) > 0 THEN @Now ELSE FinancialConfirmDate END,
+    FinancialConfirmUserPersID = CASE WHEN ISNULL(DepositPaidAmount, 0) >= ISNULL(DepositAmount, 0) AND ISNULL(DepositAmount, 0) > 0 THEN @UserPersID ELSE FinancialConfirmUserPersID END,
+    PreAdmissionStatus = CASE WHEN ISNULL(DepositPaidAmount, 0) >= ISNULL(DepositAmount, 0) AND ISNULL(DepositAmount, 0) > 0 AND ISNULL(PreAdmissionStatus, 0) IN (20,21) THEN 22 ELSE PreAdmissionStatus END
 WHERE EncID = @EncID;
 
-SELECT N'ودیعه بیمار ثبت/تایید شد.' AS Result;";
+UPDATE e
+SET EncStatus = CASE WHEN ISNULL(e.EncStatus,0) IN (20,21) AND ISNULL(ei.FinancialConfirm,0)=1 THEN 22 ELSE e.EncStatus END
+FROM dbo.Enc e
+INNER JOIN dbo.EncInpatient ei ON ei.EncID = e.EncID
+WHERE e.EncID = @EncID;
+
+SELECT CASE WHEN ISNULL(FinancialConfirm,0)=1 THEN N'ودیعه بیمار کامل دریافت و تأیید شد.' ELSE N'پرداخت ودیعه ثبت شد؛ هنوز مانده ودیعه وجود دارد.' END AS Result
+FROM dbo.EncInpatient
+WHERE EncID = @EncID;";
 
         var dt = new DataService().GetDataTableByText(CSet.cnStringHIS, com, tsql);
         return dt.Rows.Count > 0 ? dt.Rows[0]["Result"].ToString() ?? "ودیعه ثبت شد." : "ودیعه ثبت شد.";
@@ -274,7 +527,6 @@ END
 IF @DepositRequired = 1
    AND @DepositAmount > 0
    AND @DepositPaidAmount < @DepositAmount
-   AND @DepositCashID = 0
 BEGIN
     SELECT CAST(0 AS bit) AS IsSuccess,
            N'ودیعه بیمار هنوز دریافت نشده است. پذیرش نهایی بستری امکان‌پذیر نیست.' AS Result;

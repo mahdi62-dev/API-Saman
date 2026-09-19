@@ -77,11 +77,35 @@ public class Oper
     public DataTable GetSACUserPermission(int UserID)
     {
         var strTSQL = @"
-                            SELECT up.UserID, up.ModID, up.ActionID,
-                                   p.ActionName, p.ActionNameEn, p.ParentID
-                            FROM dbo.vSACUserPermission up
-                            LEFT JOIN dbo.SACPermission p ON p.ActionID = up.ActionID
-                            WHERE up.UserID=@UserID
+DECLARE @P TABLE(UserID INT, ModID INT, ActionID INT, ActionName NVARCHAR(200), ActionNameEn NVARCHAR(200), ParentID INT);
+
+INSERT INTO @P(UserID, ModID, ActionID, ActionName, ActionNameEn, ParentID)
+SELECT up.UserID, up.ModID, up.ActionID,
+       p.ActionName, p.ActionNameEn, p.ParentID
+FROM dbo.vSACUserPermission up
+LEFT JOIN dbo.SACPermission p ON p.ActionID = up.ActionID
+WHERE up.UserID=@UserID;
+
+IF OBJECT_ID(N'dbo.SACUserRole', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.SACRolePermission', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.SACRole', N'U') IS NOT NULL
+BEGIN
+    INSERT INTO @P(UserID, ModID, ActionID, ActionName, ActionNameEn, ParentID)
+    SELECT @UserID AS UserID,
+           p.ModID,
+           p.ActionID,
+           p.ActionName,
+           p.ActionNameEn,
+           p.ParentID
+    FROM dbo.SACUserRole ur
+    INNER JOIN dbo.SACRole r ON r.RoleID = ur.RoleID AND ISNULL(r.IsActive,1)=1
+    INNER JOIN dbo.SACRolePermission rp ON rp.RoleID = ur.RoleID AND ISNULL(rp.IsAllowed,1)=1
+    INNER JOIN dbo.SACPermission p ON p.ActionID = rp.ActionID
+    WHERE ur.UserID = @UserID
+      AND ISNULL(ur.IsActive,1)=1;
+END
+
+SELECT DISTINCT UserID, ModID, ActionID, ActionName, ActionNameEn, ParentID
+FROM @P
+WHERE ActionID IS NOT NULL;
                            ";
 
         var com = new SqlCommand();

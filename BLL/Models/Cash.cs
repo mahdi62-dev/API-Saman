@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 
@@ -64,6 +64,15 @@ public class Cash
     public string BankName { get; set; } // nvarchar(100), null
     public string DrName { get; set; } // nvarchar(201), null
     public string AboutName { get; set; } // nvarchar(100), null
+    public int PatientID { get; set; }
+    public string EncTypeName { get; set; } = string.Empty;
+    public byte EncStatus { get; set; }
+    public string StartDate { get; set; } = string.Empty;
+    public string FullName { get; set; } = string.Empty;
+    public Guid CashGroupID { get; set; }
+    public int PrintCount { get; set; }
+    public string LastPrintDate { get; set; }
+    public int LastPrintUserPersID { get; set; }
 
 
     //----VerifyOnlineWeb----

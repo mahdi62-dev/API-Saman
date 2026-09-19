@@ -10,6 +10,26 @@ public class UserPermission
     public bool IsDisable { get; set; }
 }
 
+public class SACRole
+{
+    public int RoleID { get; set; }
+    public string RoleCode { get; set; } = "";
+    public string RoleName { get; set; } = "";
+    public bool IsActive { get; set; } = true;
+    public int SortID { get; set; }
+    public int CenterID { get; set; } = 1;
+    public int UserPersID { get; set; }
+    public string ActionDate { get; set; } = "";
+}
+
+public class SACUserRoleItem : SACRole
+{
+    public int UserRoleID { get; set; }
+    public int UserID { get; set; }
+    public bool IsAssigned { get; set; }
+    public bool IsChanged { get; set; }
+}
+
 public class SACPermissionItem
 {
     public int ActionID { get; set; }

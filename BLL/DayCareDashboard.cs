@@ -1,3 +1,5 @@
+using System.Data;
+using System.Text;
 using APP;
 using BLL.Models;
 using DAL;
@@ -35,10 +37,11 @@ WHERE ISNULL(e.IsCancel, 0) = 0
   AND ISNULL(e.EncStatus, 0) NOT IN (3, 4, 5, 27, 28)
   AND ISNULL(e.EncType, 0) = 1
   AND ISNULL(e.ModID, 0) = 7
+  AND ISNULL(ei.PreAdmissionStatus, 0) <> 6
   AND (
-        (@Waiting = 1 AND (ei.EncID IS NULL OR ISNULL(ei.BedID, 0) = 0 OR ISNULL(ei.PreAdmissionStatus, 1) = 1))
+        (@Waiting = 1 AND (ei.EncID IS NULL OR ISNULL(ei.BedID, 0) = 0 OR ISNULL(ei.PreAdmissionStatus, 1) IN (0, 1, 20, 21, 22)))
         OR
-        (@Waiting = 0 AND ISNULL(ei.BedID, 0) > 0 AND ISNULL(ei.PreAdmissionStatus, 0) >= 2)
+        (@Waiting = 0 AND ISNULL(ei.BedID, 0) > 0 AND ISNULL(ei.PreAdmissionStatus, 0) = 2 AND ISNULL(b.BedStatus, 0) = 1)
       )
   AND (
         @SearchText = N''
@@ -135,12 +138,11 @@ SELECT
     ISNULL(pageAgg.PageCount, 0) AS PageCount,
     ISNULL(serviceAgg.ServiceRegCount, 0) AS ServiceRegCount,
     ISNULL(cash.CashCount, 0) AS CashCount,
-    ISNULL(dis.DiscountCount, 0) AS DiscountCount,
+    ISNULL(pageAgg.DiscountCount, 0) AS DiscountCount,
     ISNULL(pageAgg.PageTotalAmount, 0) AS PageTotalAmount,
     ISNULL(pageAgg.PageRemainAmount, 0) AS PageRemainAmount,
     ISNULL(cash.CashAmount, 0) AS CashAmount,
-    CAST(0 AS INT) AS DiscountCount,
-    CAST(0 AS BIGINT) AS DiscountAmount,
+    ISNULL(pageAgg.DiscountAmount, 0) AS DiscountAmount,
     ISNULL(nurseTeam.NurseTeamCount, 0) AS NurseTeamCount,
     CASE WHEN ISNULL(nurseTeam.NurseTeamCount, 0) >= 3 THEN N'کامل'
          WHEN ISNULL(nurseTeam.NurseTeamCount, 0) > 0 THEN N'ناقص'
@@ -171,7 +173,9 @@ OUTER APPLY
     SELECT
         COUNT(*) AS PageCount,
         ISNULL(SUM(pg.TotalAmount), 0) AS PageTotalAmount,
-        ISNULL(SUM(pg.RemainAmount), 0) AS PageRemainAmount
+        ISNULL(SUM(pg.RemainAmount), 0) AS PageRemainAmount,
+        COUNT(CASE WHEN ISNULL(pg.DiscountAmount, 0) > 0 THEN 1 END) AS DiscountCount,
+        ISNULL(SUM(ISNULL(pg.DiscountAmount, 0)), 0) AS DiscountAmount
     FROM dbo.Page pg
     WHERE pg.EncID = e.EncID
 ) pageAgg
@@ -242,6 +246,13 @@ OUTER APPLY
 DECLARE @Now NCHAR(16) = dbo.SCurdatetime();
 DECLARE @DepID INT = 7;
 DECLARE @BedClassID INT = 0;
+DECLARE @RequireDeposit BIT = 0;
+DECLARE @BedClassRequired BIT = 0;
+DECLARE @DepositAmount BIGINT = 0;
+DECLARE @DefaultDepositAmount BIGINT = 0;
+DECLARE @PaidAmount BIGINT = 0;
+DECLARE @FinancialConfirm BIT = 0;
+DECLARE @ValidDepositRequest BIT = 0;
 
 IF NOT EXISTS (SELECT 1 FROM dbo.Enc WHERE EncID = @EncID AND ISNULL(IsCancel,0)=0 AND ISNULL(EncType,0)=1 AND ISNULL(ModID,0)=7)
 BEGIN
@@ -249,9 +260,25 @@ BEGIN
     RETURN;
 END
 
-IF EXISTS (SELECT 1 FROM dbo.InpBed WHERE BedID = @BedID AND (ISNULL(IsActive,0)=0 OR ISNULL(BedStatus,0) <> 0))
+IF EXISTS (SELECT 1 FROM dbo.InpBed WHERE BedID = @BedID AND (ISNULL(IsActive,0)=0 OR ISNULL(BedStatus,0) NOT IN (0,2)))
 BEGIN
-    SELECT N'تخت/صندلی انتخاب‌شده آزاد نیست.' AS Message;
+    SELECT N'تخت/صندلی انتخاب‌شده آزاد یا رزرو همین بیمار نیست.' AS Message;
+    RETURN;
+END
+
+IF EXISTS
+(
+    SELECT 1
+    FROM dbo.EncInpatient ei
+    INNER JOIN dbo.Enc e2 ON e2.EncID = ei.EncID
+    WHERE ei.BedID = @BedID
+      AND ei.EncID <> @EncID
+      AND ISNULL(e2.IsCancel,0)=0
+      AND ISNULL(e2.EncStatus,0) NOT IN (4,5,27,28)
+      AND ISNULL(ei.PreAdmissionStatus,0) NOT IN (5)
+)
+BEGIN
+    SELECT N'تخت/صندلی انتخاب‌شده برای بیمار دیگری اشغال یا رزرو شده است.' AS Message;
     RETURN;
 END
 
@@ -267,6 +294,44 @@ BEGIN
     RETURN;
 END
 
+IF OBJECT_ID(N'dbo.InpatientAdmissionSetting', N'U') IS NOT NULL
+BEGIN
+    SELECT TOP 1 @RequireDeposit = ISNULL(RequireDeposit, 0),
+                 @DefaultDepositAmount = ISNULL(DefaultDepositAmount, 0)
+    FROM dbo.InpatientAdmissionSetting
+    WHERE CenterID = 1;
+END
+
+IF OBJECT_ID(N'dbo.InpBedClass', N'U') IS NOT NULL AND @BedClassID > 0
+BEGIN
+    SELECT TOP 1 @BedClassRequired = ISNULL(DepositIsRequired, 0),
+                 @DepositAmount = ISNULL(DepositAmount, 0)
+    FROM dbo.InpBedClass
+    WHERE BedClassID = @BedClassID;
+END
+
+IF @DepositAmount <= 0 SET @DepositAmount = @DefaultDepositAmount;
+IF @RequireDeposit = 0 AND @BedClassRequired = 1 SET @RequireDeposit = 1;
+
+SELECT TOP 1
+    @PaidAmount = ISNULL(DepositPaidAmount, 0),
+    @FinancialConfirm = ISNULL(FinancialConfirm, 0),
+    @ValidDepositRequest = CASE
+        WHEN ISNULL(BedID,0) = @BedID
+         AND ISNULL(DepositRequired,0) = 1
+         AND ISNULL(DepositAmount,0) = @DepositAmount
+        THEN 1 ELSE 0 END
+FROM dbo.EncInpatient
+WHERE EncID = @EncID;
+
+IF @RequireDeposit = 1
+   AND @DepositAmount > 0
+   AND (@ValidDepositRequest = 0 OR @FinancialConfirm = 0 OR ISNULL(@PaidAmount, 0) < @DepositAmount)
+BEGIN
+    SELECT N'برای پذیرش بیمار روی تخت/صندلی، ابتدا باید درخواست ودیعه برای همین تخت ارسال و توسط صندوق کامل دریافت/تأیید شود. مبلغ ودیعه: ' + FORMAT(@DepositAmount, 'N0') + N' - پرداخت‌شده معتبر: ' + FORMAT(CASE WHEN @ValidDepositRequest = 1 THEN ISNULL(@PaidAmount,0) ELSE 0 END, 'N0') AS Message;
+    RETURN;
+END
+
 IF EXISTS (SELECT 1 FROM dbo.EncInpatient WHERE EncID = @EncID)
 BEGIN
     UPDATE dbo.EncInpatient
@@ -274,6 +339,8 @@ BEGIN
            RoomID = @RoomID,
            BedID = @BedID,
            BedClass = @BedClassID,
+           DepositRequired = @RequireDeposit,
+           DepositAmount = @DepositAmount,
            PreAdmissionStatus = 2,
            FinalAdmissionDate = @Now,
            FinalAdmissionUserPersID = @UserPersID,
@@ -284,9 +351,9 @@ END
 ELSE
 BEGIN
     INSERT INTO dbo.EncInpatient
-    (EncID, WardID, RoomID, BedID, BedClass, PreAdmissionStatus, FinalAdmissionDate, FinalAdmissionUserPersID, UserPersID, ActionDate, CenterID)
+    (EncID, WardID, RoomID, BedID, BedClass, DepositRequired, DepositAmount, DepositPaidAmount, PreAdmissionStatus, FinalAdmissionDate, FinalAdmissionUserPersID, UserPersID, ActionDate, CenterID)
     VALUES
-    (@EncID, @WardID, @RoomID, @BedID, @BedClassID, 2, @Now, @UserPersID, @UserPersID, @Now, 1);
+    (@EncID, @WardID, @RoomID, @BedID, @BedClassID, @RequireDeposit, @DepositAmount, 0, 2, @Now, @UserPersID, @UserPersID, @Now, 1);
 END
 
 UPDATE dbo.InpBed
@@ -337,6 +404,274 @@ ORDER BY e.EncID DESC";
     }
 
 
+
+    public string WaitingPresenceDiagnostic(int encID)
+    {
+        if (encID <= 0) return "کد پذیرش نامعتبر است.";
+
+        var com = new SqlCommand();
+        AddParam(com, "@EncID", encID);
+
+        const string tsql = @"
+SELECT TOP 1
+    e.EncID,
+    ISNULL(e.PatientID, 0) AS PatientID,
+    LTRIM(RTRIM(ISNULL(p.FirstName,N'') + N' ' + ISNULL(p.LastName,N''))) AS FullName,
+    ISNULL(e.IsCancel, 0) AS IsCancel,
+    ISNULL(e.EncStatus, 0) AS EncStatus,
+    ISNULL(es.Name, N'') AS EncStatusName,
+    ISNULL(e.EncType, 0) AS EncType,
+    ISNULL(e.ModID, 0) AS ModID,
+    ISNULL(e.DepID, 0) AS DepID,
+    ISNULL(e.StartDate, N'') AS StartDate,
+    ISNULL(e.EndDate, N'') AS EndDate,
+    ISNULL(ei.EncID, 0) AS EiEncID,
+    ISNULL(ei.PreAdmissionStatus, 0) AS PreAdmissionStatus,
+    ISNULL(ei.WardID, 0) AS WardID,
+    ISNULL(ei.RoomID, 0) AS RoomID,
+    ISNULL(ei.BedID, 0) AS BedID,
+    ISNULL(ei.DepositRequired, 0) AS DepositRequired,
+    ISNULL(ei.DepositAmount, 0) AS DepositAmount,
+    ISNULL(ei.DepositPaidAmount, 0) AS DepositPaidAmount,
+    ISNULL(ei.DepositCashID, 0) AS DepositCashID,
+    ISNULL(ei.FinancialConfirm, 0) AS FinancialConfirm,
+    ISNULL(b.BedStatus, -1) AS BedStatus,
+    ISNULL(pg.PageCount, 0) AS PageCount,
+    ISNULL(pg.ServiceRegCount, 0) AS ServiceRegCount,
+    ISNULL(pg.PageTotalAmount, 0) AS PageTotalAmount,
+    ISNULL(ca.CashCount, 0) AS CashCount,
+    ISNULL(ca.CashAmount, 0) AS CashAmount,
+    ISNULL(di.DiscountCount, 0) AS DiscountCount,
+    ISNULL(di.DiscountAmount, 0) AS DiscountAmount,
+    CASE WHEN ISNULL(e.IsCancel,0)=0 THEN 1 ELSE 0 END AS Pass_IsCancel,
+    CASE WHEN ISNULL(e.EncStatus,0) NOT IN (3,4,5,27,28) THEN 1 ELSE 0 END AS Pass_EncStatus,
+    CASE WHEN ISNULL(e.EncType,0)=1 THEN 1 ELSE 0 END AS Pass_EncType,
+    CASE WHEN ISNULL(e.ModID,0)=7 THEN 1 ELSE 0 END AS Pass_ModID,
+    CASE WHEN ISNULL(ei.PreAdmissionStatus,0) <> 6 THEN 1 ELSE 0 END AS Pass_NotCanceledPreAdmission,
+    CASE WHEN (ei.EncID IS NULL OR ISNULL(ei.BedID,0)=0 OR ISNULL(ei.PreAdmissionStatus,1) IN (0,1,20,21,22)) THEN 1 ELSE 0 END AS Pass_WaitingCondition,
+    CASE WHEN ISNULL(e.IsCancel,0)=0
+          AND ISNULL(e.EncStatus,0) NOT IN (3,4,5,27,28)
+          AND ISNULL(e.EncType,0)=1
+          AND ISNULL(e.ModID,0)=7
+          AND ISNULL(ei.PreAdmissionStatus,0) <> 6
+          AND (ei.EncID IS NULL OR ISNULL(ei.BedID,0)=0 OR ISNULL(ei.PreAdmissionStatus,1) IN (0,1,20,21,22))
+         THEN 1 ELSE 0 END AS ShouldAppearInDayCareWaiting
+FROM dbo.Enc e
+LEFT JOIN dbo.Patient p ON p.PatientID = e.PatientID
+LEFT JOIN dbo.EncInpatient ei ON ei.EncID = e.EncID
+LEFT JOIN dbo.InpBed b ON b.BedID = ei.BedID
+LEFT JOIN dbo.vADR es ON es.ADName = N'EncStatus' AND es.ID = e.EncStatus
+OUTER APPLY
+(
+    SELECT COUNT(*) AS PageCount,
+           ISNULL(SUM(ISNULL(px.TotalAmount,0)),0) AS PageTotalAmount,
+           (SELECT COUNT(*) FROM dbo.Page p2 INNER JOIN dbo.ServiceReg sr ON sr.PageID=p2.PageID WHERE p2.EncID=e.EncID) AS ServiceRegCount
+    FROM dbo.Page px
+    WHERE px.EncID = e.EncID
+) pg
+OUTER APPLY
+(
+    SELECT COUNT(*) AS CashCount, ISNULL(SUM(ISNULL(PayAmount,0)),0) AS CashAmount
+    FROM dbo.Cash
+    WHERE EncID = e.EncID
+) ca
+OUTER APPLY
+(
+    SELECT COUNT(*) AS DiscountCount, ISNULL(SUM(ISNULL(DiscountAmount,0)),0) AS DiscountAmount
+    FROM dbo.Discount
+    WHERE EncID = e.EncID AND ISNULL(IsDisable,0)=0
+) di
+WHERE e.EncID = @EncID;";
+
+        var dt = new DataService().GetDataTableByText(CSet.cnStringHIS, com, tsql);
+        if (dt.Rows.Count == 0) return $"رکورد EncID={encID} در جدول Enc پیدا نشد.";
+
+        var row = dt.Rows[0];
+        var sb = new StringBuilder();
+        sb.AppendLine("==== DayCare Waiting Diagnostic ====");
+        sb.AppendLine($"GeneratedAt: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine($"EncID: {row["EncID"]}");
+        sb.AppendLine($"PatientID: {row["PatientID"]}");
+        sb.AppendLine($"FullName: {row["FullName"]}");
+        sb.AppendLine();
+        sb.AppendLine("-- Enc --");
+        sb.AppendLine($"IsCancel: {row["IsCancel"]}");
+        sb.AppendLine($"EncStatus: {row["EncStatus"]} ({row["EncStatusName"]})");
+        sb.AppendLine($"EncType: {row["EncType"]}");
+        sb.AppendLine($"ModID: {row["ModID"]}");
+        sb.AppendLine($"DepID: {row["DepID"]}");
+        sb.AppendLine($"StartDate: {row["StartDate"]}");
+        sb.AppendLine($"EndDate: {row["EndDate"]}");
+        sb.AppendLine();
+        sb.AppendLine("-- EncInpatient --");
+        sb.AppendLine($"EiEncID: {row["EiEncID"]}");
+        sb.AppendLine($"PreAdmissionStatus: {row["PreAdmissionStatus"]}");
+        sb.AppendLine($"WardID: {row["WardID"]}");
+        sb.AppendLine($"RoomID: {row["RoomID"]}");
+        sb.AppendLine($"BedID: {row["BedID"]}");
+        sb.AppendLine($"BedStatus: {row["BedStatus"]}");
+        sb.AppendLine($"DepositRequired: {row["DepositRequired"]}");
+        sb.AppendLine($"DepositAmount: {row["DepositAmount"]}");
+        sb.AppendLine($"DepositPaidAmount: {row["DepositPaidAmount"]}");
+        sb.AppendLine($"DepositCashID: {row["DepositCashID"]}");
+        sb.AppendLine($"FinancialConfirm: {row["FinancialConfirm"]}");
+        sb.AppendLine();
+        sb.AppendLine("-- Financial/Service Counts --");
+        sb.AppendLine($"PageCount: {row["PageCount"]}");
+        sb.AppendLine($"ServiceRegCount: {row["ServiceRegCount"]}");
+        sb.AppendLine($"PageTotalAmount: {row["PageTotalAmount"]}");
+        sb.AppendLine($"CashCount: {row["CashCount"]}");
+        sb.AppendLine($"CashAmount: {row["CashAmount"]}");
+        sb.AppendLine($"DiscountCount: {row["DiscountCount"]}");
+        sb.AppendLine($"DiscountAmount: {row["DiscountAmount"]}");
+        sb.AppendLine();
+        sb.AppendLine("-- DayCare Waiting Query Flags --");
+        sb.AppendLine($"Pass_IsCancel (IsCancel=0): {row["Pass_IsCancel"]}");
+        sb.AppendLine($"Pass_EncStatus (not 3/4/5/27/28): {row["Pass_EncStatus"]}");
+        sb.AppendLine($"Pass_EncType (=1): {row["Pass_EncType"]}");
+        sb.AppendLine($"Pass_ModID (=7): {row["Pass_ModID"]}");
+        sb.AppendLine($"Pass_NotCanceledPreAdmission (!=6): {row["Pass_NotCanceledPreAdmission"]}");
+        sb.AppendLine($"Pass_WaitingCondition: {row["Pass_WaitingCondition"]}");
+        sb.AppendLine($"ShouldAppearInDayCareWaiting: {row["ShouldAppearInDayCareWaiting"]}");
+        sb.AppendLine();
+        sb.AppendLine("اگر ShouldAppearInDayCareWaiting=0 ولی بیمار هنوز در یک لیست دیگر دیده می‌شود، آن لیست احتمالاً از Query/صفحه دیگری غیر از DayCare استفاده می‌کند و باید نام صفحه/مسیر همان لیست را بررسی کنیم.");
+        return sb.ToString();
+    }
+
+    public string CancelWaitingAdmission(int encID, int userPersID)
+    {
+        if (encID <= 0) return "کد پذیرش نامعتبر است.";
+
+        var com = new SqlCommand();
+        AddParam(com, "@EncID", encID);
+        AddParam(com, "@UserPersID", userPersID);
+
+        const string tsql = @"
+SET NOCOUNT ON;
+DECLARE @Now NCHAR(16) = dbo.SCurdatetime();
+DECLARE @BedID INT = 0;
+DECLARE @HasFinancial BIT = 0;
+DECLARE @HasService BIT = 0;
+DECLARE @HasDepositPayment BIT = 0;
+
+IF NOT EXISTS
+(
+    SELECT 1
+    FROM dbo.Enc
+    WHERE EncID = @EncID
+      AND ISNULL(IsCancel,0)=0
+      AND ISNULL(EncType,0)=1
+      AND ISNULL(ModID,0)=7
+      AND ISNULL(EncStatus,0) NOT IN (3,4,5,27,28)
+)
+BEGIN
+    SELECT N'این پذیرش DayCare در وضعیت قابل کنسلی از لیست انتظار نیست.' AS Message;
+    RETURN;
+END
+
+SELECT TOP 1
+    @BedID = ISNULL(BedID,0)
+FROM dbo.EncInpatient
+WHERE EncID = @EncID;
+
+-- ملاک منع کنسلی، اثر مالی واقعی در جدول Cash/Discount/Page/ServiceReg است.
+-- مقادیر DepositPaidAmount/DepositCashID/FinancialConfirm ممکن است از رکوردهای تستی/قدیمی یا ثبت ناقص باقی مانده باشند؛
+-- اگر قبض واقعی برای همین EncID وجود نداشته باشد، نباید مانع کنسلی لیست انتظار شوند.
+IF EXISTS (SELECT 1 FROM dbo.Cash WHERE EncID = @EncID AND ISNULL(PayAmount,0) <> 0)
+   OR EXISTS (SELECT 1 FROM dbo.Discount WHERE EncID = @EncID AND ISNULL(IsDisable,0)=0 AND ISNULL(DiscountAmount,0) > 0)
+BEGIN
+    SET @HasFinancial = 1;
+END
+
+IF @HasFinancial = 1
+BEGIN
+    SELECT N'برای این پذیرش پرداخت یا تخفیف ثبت شده است؛ ابتدا وضعیت مالی باید تعیین تکلیف شود.' AS Message;
+    RETURN;
+END
+
+IF EXISTS
+(
+    SELECT 1
+    FROM dbo.Page p
+    WHERE p.EncID = @EncID
+      AND (ISNULL(p.TotalAmount,0) > 0 OR ISNULL(p.PatientAmount,0) > 0 OR ISNULL(p.ResultAmount,0) > 0 OR EXISTS (SELECT 1 FROM dbo.ServiceReg sr WHERE sr.PageID = p.PageID))
+)
+BEGIN
+    SET @HasService = 1;
+END
+
+IF @HasService = 1
+BEGIN
+    SELECT N'برای این پذیرش برگه/خدمت ثبت شده است؛ ابتدا خدمات یا برگه‌ها باید تعیین تکلیف شوند.' AS Message;
+    RETURN;
+END
+
+IF @BedID > 0
+   AND NOT EXISTS
+   (
+        SELECT 1
+        FROM dbo.EncInpatient ei
+        INNER JOIN dbo.Enc e2 ON e2.EncID = ei.EncID
+        WHERE ei.BedID = @BedID
+          AND ei.EncID <> @EncID
+          AND ISNULL(e2.IsCancel,0)=0
+          AND ISNULL(e2.EncStatus,0) NOT IN (4,5,27,28)
+          AND ISNULL(ei.PreAdmissionStatus,0) NOT IN (5,6)
+   )
+BEGIN
+    UPDATE dbo.InpBed
+       SET BedStatus = 0,
+           UserPersID = @UserPersID,
+           ActionDate = @Now
+     WHERE BedID = @BedID
+       AND ISNULL(BedStatus,0) IN (0,2);
+END
+
+UPDATE dbo.Enc
+   SET IsCancel = 1,
+       EncStatus = 5,
+       PersID = CASE WHEN ISNULL(PersID,0)=0 THEN @UserPersID ELSE PersID END
+ WHERE EncID = @EncID;
+
+IF OBJECT_ID(N'dbo.EncInpatient', N'U') IS NOT NULL
+BEGIN
+    UPDATE dbo.EncInpatient
+       SET WardID = 0,
+           RoomID = 0,
+           BedID = 0,
+           BedClass = 0,
+           DepositRequired = 0,
+           DepositAmount = 0,
+           DepositPaidAmount = 0,
+           DepositCashID = 0,
+           FinancialConfirm = 0,
+           FinancialConfirmDate = NULL,
+           FinancialConfirmUserPersID = 0,
+           BedReservationDate = NULL,
+           BedReservationExpireDate = NULL,
+           PreAdmissionStatus = 6,
+           UserPersID = @UserPersID,
+           ActionDate = @Now
+     WHERE EncID = @EncID;
+END
+
+UPDATE dbo.Enc
+   SET IsCancel = 1,
+       EncStatus = 5,
+       PersID = CASE WHEN ISNULL(PersID,0)=0 THEN @UserPersID ELSE PersID END
+ WHERE EncID = @EncID;
+
+IF EXISTS (SELECT 1 FROM dbo.Enc WHERE EncID = @EncID AND (ISNULL(IsCancel,0) = 0 OR ISNULL(EncStatus,0) <> 5))
+BEGIN
+    SELECT N'کنسلی در پایگاه داده کامل ثبت نشد؛ لطفاً وضعیت پذیرش بررسی شود.' AS Message;
+    RETURN;
+END
+
+SELECT N'پذیرش DayCare از لیست انتظار کنسل شد.' AS Message;";
+
+        var dt = new DataService().GetDataTableByText(CSet.cnStringHIS, com, tsql);
+        return dt.Rows.Count > 0 ? dt.Rows[0]["Message"]?.ToString() ?? "" : "";
+    }
 
     public string SendToDischargeQueue(int encID, int userPersID)
     {
