@@ -14,6 +14,8 @@ public class InpatientWardPatient
     public string GenderName { get; set; } = "";
     public string Mobile { get; set; } = "";
     public string StartDate { get; set; } = "";
+    public string OprReserveDate { get; set; } = "";
+    public bool HasOprReserve => !string.IsNullOrWhiteSpace(OprReserveDate);
     public int EncType { get; set; }
     public int EncStatus { get; set; }
     public string EncStatusName { get; set; } = "";

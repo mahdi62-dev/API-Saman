@@ -1,4 +1,5 @@
 using APP;
+using API.APP;
 using BLL.Models;
 using DAL;
 using Microsoft.Data.SqlClient;
@@ -108,4 +109,138 @@ ORDER BY ISNULL(NULLIF(ep.OprReserveDate,N''), e.StartDate) DESC, e.EncID DESC";
         var dt = new DataService().GetDataTableByText(CSet.cnStringHIS, com, tsql);
         return _convert.ConvertDataTable<OperationRoomPatient>(dt);
     }
+
+    public List<OperationRoomPage> GetOperationPages(int encID)
+    {
+        if (encID <= 0) return new List<OperationRoomPage>();
+        const string tsql = @"
+SELECT
+    p.PageID,
+    p.PageCode,
+    p.EncID,
+    p.ModID,
+    p.DepID,
+    ISNULL(p.Date,N'') AS Date,
+    ISNULL(p.Date2,N'') AS Date2,
+    ISNULL(p.Date3,N'') AS Date3,
+    ISNULL(p.TotalAmount,0) AS TotalAmount,
+    ISNULL(p.PatientAmount,0) AS PatientAmount,
+    ISNULL(p.PayAmount,0) AS PayAmount,
+    ISNULL(p.DiscountAmount,0) AS DiscountAmount,
+    ISNULL(p.ResultAmount,0) AS ResultAmount,
+    ISNULL(p.RemainAmount,0) AS RemainAmount,
+    ISNULL(p.IsReadOnly,0) AS IsReadOnly,
+    CAST(CASE WHEN po.PageID IS NULL THEN 0 ELSE 1 END AS bit) AS HasOprData
+FROM dbo.Page p
+LEFT JOIN dbo.PageOpr po ON po.PageID = p.PageID
+WHERE p.EncID = @EncID
+  AND p.ModID = 3
+ORDER BY p.PageID DESC";
+        var com = new SqlCommand();
+        com.Parameters.AddWithValue("@EncID", encID);
+        var dt = new DataService().GetDataTableByText(CSet.cnStringHIS, com, tsql);
+        return _convert.ConvertDataTable<OperationRoomPage>(dt);
+    }
+
+    public OperationRoomPage CreateOperationPage(int encID, int userPersID)
+    {
+        if (encID <= 0) return new OperationRoomPage();
+        var pageBll = new Page();
+        var now = new SDate().ShamsiDate();
+        var page = pageBll.PageCRUD(new BLL.Models.Page
+        {
+            CRUD = 0,
+            EncID = encID,
+            ModID = 3,
+            DepID = 2,
+            PageService = 1,
+            Date = now,
+            Date2 = now,
+            Date3 = now,
+            UserPersID = userPersID
+        });
+
+        return GetOperationPages(encID).FirstOrDefault(x => x.PageID == page.PageID)
+               ?? GetOperationPages(encID).FirstOrDefault()
+               ?? new OperationRoomPage { PageID = page.PageID, EncID = encID, ModID = 3, DepID = 2, Date = now };
+    }
+
+    public OperationRoomPageOpr LoadPageOpr(int pageID)
+    {
+        if (pageID <= 0) return new OperationRoomPageOpr();
+        const string tsql = @"
+SELECT TOP 1
+    2 AS CRUD,
+    PageID,
+    ISNULL(OprServiceID,0) AS OprServiceID,
+    ISNULL(OprCategory,0) AS OprCategory,
+    ISNULL(OprCategory2,0) AS OprCategory2,
+    ISNULL(OprType,0) AS OprType,
+    ISNULL(ADrID,0) AS ADrID,
+    ISNULL(AnesType,0) AS AnesType,
+    ISNULL(OprTime,0) AS OprTime,
+    ISNULL(OprStartTime,N'') AS OprStartTime,
+    ISNULL(OprEndTime,N'') AS OprEndTime,
+    ISNULL(AnesTime,0) AS AnesTime,
+    ISNULL(AnesStartTime,N'') AS AnesStartTime,
+    ISNULL(AnesEndTime,N'') AS AnesEndTime,
+    ISNULL(RecoveryTime,0) AS RecoveryTime,
+    ISNULL(RecoveryStartTime,N'') AS RecoveryStartTime,
+    ISNULL(RecoveryEndTime,N'') AS RecoveryEndTime,
+    ISNULL(AndoTime,0) AS AndoTime,
+    ISNULL(TotalOprK,0) AS TotalOprK,
+    ISNULL(TotalAnesK,0) AS TotalAnesK,
+    ISNULL(TotalOprRoomK,0) AS TotalOprRoomK,
+    ISNULL(UserPersID,0) AS UserPersID
+FROM dbo.PageOpr
+WHERE PageID = @PageID";
+        var com = new SqlCommand();
+        com.Parameters.AddWithValue("@PageID", pageID);
+        var dt = new DataService().GetDataTableByText(CSet.cnStringHIS, com, tsql);
+        return _convert.ConvertDataTable<OperationRoomPageOpr>(dt).FirstOrDefault() ?? new OperationRoomPageOpr { CRUD = 0, PageID = pageID };
+    }
+
+    public string SavePageOpr(OperationRoomPageOpr item, int userPersID)
+    {
+        if (item == null || item.PageID <= 0) return "برگه عمل انتخاب نشده است.";
+        if (item.OprServiceID <= 0) return "خدمت اصلی عمل الزامی است.";
+        if (item.OprCategory <= 0) return "گروه/دسته عمل الزامی است.";
+        if (item.ADrID <= 0) return "پزشک بیهوشی الزامی است.";
+
+        var com = new SqlCommand();
+        com.Parameters.AddWithValue("@CRUD", item.CRUD <= 0 ? 0 : item.CRUD);
+        com.Parameters.AddWithValue("@PageID", item.PageID);
+        com.Parameters.AddWithValue("@OprServiceID", item.OprServiceID);
+        com.Parameters.AddWithValue("@OprCategory", item.OprCategory);
+        com.Parameters.AddWithValue("@OprCategory2", item.OprCategory2);
+        com.Parameters.AddWithValue("@ADrID", item.ADrID);
+        com.Parameters.AddWithValue("@AnesType", item.AnesType);
+        com.Parameters.AddWithValue("@OprTime", item.OprTime);
+        com.Parameters.AddWithValue("@OprStartTime", string.IsNullOrWhiteSpace(item.OprStartTime) ? DBNull.Value : item.OprStartTime);
+        com.Parameters.AddWithValue("@OprEndTime", string.IsNullOrWhiteSpace(item.OprEndTime) ? DBNull.Value : item.OprEndTime);
+        com.Parameters.AddWithValue("@AnesTime", item.AnesTime);
+        com.Parameters.AddWithValue("@AnesStartTime", string.IsNullOrWhiteSpace(item.AnesStartTime) ? DBNull.Value : item.AnesStartTime);
+        com.Parameters.AddWithValue("@AnesEndTime", string.IsNullOrWhiteSpace(item.AnesEndTime) ? DBNull.Value : item.AnesEndTime);
+        com.Parameters.AddWithValue("@RecoveryTime", item.RecoveryTime);
+        com.Parameters.AddWithValue("@RecoveryStartTime", string.IsNullOrWhiteSpace(item.RecoveryStartTime) ? DBNull.Value : item.RecoveryStartTime);
+        com.Parameters.AddWithValue("@RecoveryEndTime", string.IsNullOrWhiteSpace(item.RecoveryEndTime) ? DBNull.Value : item.RecoveryEndTime);
+        com.Parameters.AddWithValue("@AndoTime", item.AndoTime);
+        com.Parameters.AddWithValue("@TotalOprK", item.TotalOprK);
+        com.Parameters.AddWithValue("@TotalAnesK", item.TotalAnesK);
+        com.Parameters.AddWithValue("@TotalOprRoomK", item.TotalOprRoomK);
+        com.Parameters.AddWithValue("@UserPersID", userPersID);
+        new DataService().GetDataTableBySP(CSet.cnStringHIS, com, "spPageOprSave");
+        return "اطلاعات پایه عمل با موفقیت ذخیره شد.";
+    }
+
+    public List<BLL.Models.Service> GetOprServiceList()
+    {
+        const string tsql = @"
+SELECT ServiceID, ServiceCategory, ServiceCode, Name, Price, StartDate, EndDate
+FROM dbo.vServiceOpr
+ORDER BY Name";
+        var dt = new DataService().GetDataTableByText(CSet.cnStringHIS, new SqlCommand(), tsql);
+        return _convert.ConvertDataTable<BLL.Models.Service>(dt);
+    }
+
 }

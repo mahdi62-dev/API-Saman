@@ -93,6 +93,7 @@ SELECT
     ISNULL(g.Name, N'') AS GenderName,
     ISNULL(ec.Mobile, N'') AS Mobile,
     ISNULL(e.StartDate, N'') AS StartDate,
+    ISNULL(ep.OprReserveDate, N'') AS OprReserveDate,
     ISNULL(e.EncType, 0) AS EncType,
     ISNULL(e.EncStatus, 0) AS EncStatus,
     ISNULL(es.Name, N'') AS EncStatusName,
@@ -160,6 +161,7 @@ FROM dbo.Enc e
 INNER JOIN dbo.Patient p ON p.PatientID = e.PatientID
 LEFT JOIN dbo.EncInpatient ei ON ei.EncID = e.EncID
 LEFT JOIN dbo.EncContact ec ON ec.EncID = e.EncID
+LEFT JOIN dbo.EncProp ep ON ep.EncID = e.EncID
 LEFT JOIN dbo.InpBed b ON b.BedID = ISNULL(ei.BedID, 0)
 LEFT JOIN dbo.InpRoom r ON r.RoomID = ISNULL(NULLIF(ei.RoomID, 0), b.RoomID)
 LEFT JOIN dbo.InpWard w ON w.WardID = ISNULL(NULLIF(ei.WardID, 0), ISNULL(r.WardID, b.WardID))
