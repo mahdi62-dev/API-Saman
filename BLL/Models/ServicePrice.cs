@@ -32,15 +32,15 @@ public class ServicePrice
     public int CRUD { get; set; }
     public int FuncType { get; set; }
 
-    public long TotalPrice { get; set; }
-    public long TotalProPrice { get; set; }
-    public long TotalTechPrice { get; set; }
-    public long InsPrice { get; set; }
-    public long PatPrice { get; set; }
-    public long ProInsPrice { get; set; }
-    public long ProPatPrice { get; set; }
-    public long TechInsPrice { get; set; }
-    public long TechPatPrice { get; set; }
+    public double TotalPrice { get; set; }
+    public double  TotalProPrice { get; set; }
+    public double  TotalTechPrice { get; set; }
+    public double  InsPrice { get; set; }
+    public double  PatPrice { get; set; }
+    public double  ProInsPrice { get; set; }
+    public double  ProPatPrice { get; set; }
+    public double  TechInsPrice { get; set; }
+    public double TechPatPrice { get; set; }
 
     public string RegDate { get; set; }
     public int ServiceID { get; set; }
