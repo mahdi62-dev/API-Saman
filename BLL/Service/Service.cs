@@ -1,4 +1,5 @@
 using APP;
+using System.Data;
 using DAL;
 using Microsoft.Data.SqlClient;
 
@@ -116,6 +117,141 @@ WHERE s.ServiceID = @ServiceID";
         var dalData = new DataService();
         var dt = dalData.GetDataTableByText(CSet.cnStringHIS, com, tsql);
         return _appConvertDtToList.ConvertDataTable<Models.Service>(dt).FirstOrDefault() ?? new Models.Service();
+    }
+
+    public List<int> GetServiceAccessDepList(int serviceCode, short serviceCategory)
+    {
+        const string tsql = @"
+SELECT DepID
+FROM dbo.ServiceAccessDep
+WHERE ServiceCode = @ServiceCode
+  AND ServiceCategory = @ServiceCategory
+ORDER BY DepID";
+
+        var com = new SqlCommand();
+        com.Parameters.Add("@ServiceCode", SqlDbType.Int).Value = serviceCode;
+        com.Parameters.Add("@ServiceCategory", SqlDbType.Int).Value = serviceCategory;
+
+        var dt = new DataService().GetDataTableByText(CSet.cnStringHIS, com, tsql);
+        return dt.AsEnumerable().Select(row => row.Field<int>("DepID")).ToList();
+    }
+
+    public List<Models.ServiceAccessDep> GetServiceAccessDepMappings()
+    {
+        const string tsql = @"
+SELECT DepID, ServiceCode, CAST(ServiceCategory AS SMALLINT) AS ServiceCategory, CenterID
+FROM dbo.ServiceAccessDep";
+
+        var dt = new DataService().GetDataTableByText(CSet.cnStringHIS, new SqlCommand(), tsql);
+        return _appConvertDtToList.ConvertDataTable<Models.ServiceAccessDep>(dt);
+    }
+
+    public List<Models.Service> GetServiceAccessCatalog()
+    {
+        const string tsql = @"
+SELECT ServiceID, CenterID, ServiceType, CAST(ServiceCategory AS SMALLINT) AS ServiceCategory, ServiceCode, Name, EndDate, IsDisable
+FROM dbo.Service
+WHERE ISNULL(IsDisable, 0) = 0
+  AND (EndDate IS NULL OR LTRIM(RTRIM(EndDate)) = N'')
+ORDER BY ServiceCategory, ServiceCode, ServiceID DESC";
+
+        var dt = new DataService().GetDataTableByText(CSet.cnStringHIS, new SqlCommand(), tsql);
+        return _appConvertDtToList.ConvertDataTable<Models.Service>(dt);
+    }
+
+    public void SaveServiceAccessDepBatch(IEnumerable<Models.ServiceAccessDepUpdate> updates)
+    {
+        var items = (updates ?? Enumerable.Empty<Models.ServiceAccessDepUpdate>())
+            .Where(x => x.ServiceCode > 0)
+            .GroupBy(x => (x.ServiceCode, x.ServiceCategory))
+            .Select(g => g.Last())
+            .OrderBy(x => x.ServiceCategory)
+            .ThenBy(x => x.ServiceCode)
+            .ToList();
+
+        if (items.Count == 0) return;
+
+        using var connection = new SqlConnection(CSet.cnStringHIS);
+        connection.Open();
+        using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
+
+        try
+        {
+            foreach (var item in items)
+            {
+                using (var delete = new SqlCommand(@"
+DELETE FROM dbo.ServiceAccessDep
+WHERE ServiceCode = @ServiceCode
+  AND ServiceCategory = @ServiceCategory", connection, transaction))
+                {
+                    delete.Parameters.Add("@ServiceCode", SqlDbType.Int).Value = item.ServiceCode;
+                    delete.Parameters.Add("@ServiceCategory", SqlDbType.Int).Value = item.ServiceCategory;
+                    delete.ExecuteNonQuery();
+                }
+
+                foreach (var depID in item.DepIDs.Where(id => id > 0).Distinct())
+                {
+                    using var insert = new SqlCommand(@"
+INSERT INTO dbo.ServiceAccessDep (DepID, ServiceCode, ServiceCategory, CenterID)
+VALUES (@DepID, @ServiceCode, @ServiceCategory, @CenterID)", connection, transaction);
+                    insert.Parameters.Add("@DepID", SqlDbType.Int).Value = depID;
+                    insert.Parameters.Add("@ServiceCode", SqlDbType.Int).Value = item.ServiceCode;
+                    insert.Parameters.Add("@ServiceCategory", SqlDbType.Int).Value = item.ServiceCategory;
+                    insert.Parameters.Add("@CenterID", SqlDbType.Int).Value = item.CenterID > 0 ? item.CenterID : 1;
+                    insert.ExecuteNonQuery();
+                }
+            }
+
+            transaction.Commit();
+        }
+        catch
+        {
+            transaction.Rollback();
+            throw;
+        }
+    }
+
+    public void SaveServiceAccessDep(int serviceCode, short serviceCategory, int centerID, IEnumerable<int> depIDs)
+    {
+        if (serviceCode <= 0) throw new ArgumentOutOfRangeException(nameof(serviceCode));
+
+        var selectedDepIDs = depIDs?.Where(depID => depID > 0).Distinct().ToList() ?? new List<int>();
+
+        using var connection = new SqlConnection(CSet.cnStringHIS);
+        connection.Open();
+        using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
+
+        try
+        {
+            using (var delete = new SqlCommand(@"
+DELETE FROM dbo.ServiceAccessDep
+WHERE ServiceCode = @ServiceCode
+  AND ServiceCategory = @ServiceCategory", connection, transaction))
+            {
+                delete.Parameters.Add("@ServiceCode", SqlDbType.Int).Value = serviceCode;
+                delete.Parameters.Add("@ServiceCategory", SqlDbType.Int).Value = serviceCategory;
+                delete.ExecuteNonQuery();
+            }
+
+            foreach (var depID in selectedDepIDs)
+            {
+                using var insert = new SqlCommand(@"
+INSERT INTO dbo.ServiceAccessDep (DepID, ServiceCode, ServiceCategory, CenterID)
+VALUES (@DepID, @ServiceCode, @ServiceCategory, @CenterID)", connection, transaction);
+                insert.Parameters.Add("@DepID", SqlDbType.Int).Value = depID;
+                insert.Parameters.Add("@ServiceCode", SqlDbType.Int).Value = serviceCode;
+                insert.Parameters.Add("@ServiceCategory", SqlDbType.Int).Value = serviceCategory;
+                insert.Parameters.Add("@CenterID", SqlDbType.Int).Value = centerID > 0 ? centerID : 1;
+                insert.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+        }
+        catch
+        {
+            transaction.Rollback();
+            throw;
+        }
     }
 
     public List<Models.Service> ServiceCreateNewVersion(Models.Service s)
