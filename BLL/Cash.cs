@@ -137,6 +137,53 @@ public partial class Cash
         return _appConvertDtToList.ConvertDataTable<Models.Cash>(dt);
     }
 
+    public void CashPageReceiptInfoLoad(List<Models.Cash> receipts)
+    {
+        if (receipts == null || receipts.Count == 0) return;
+
+        var cashIDs = receipts
+            .Where(receipt => receipt.CashID > 0)
+            .Select(receipt => receipt.CashID)
+            .Distinct()
+            .ToList();
+
+        if (cashIDs.Count == 0) return;
+
+        using var com = new SqlCommand();
+        var parameterNames = new List<string>(cashIDs.Count);
+        for (var i = 0; i < cashIDs.Count; i++)
+        {
+            var parameterName = $"@CashID{i}";
+            parameterNames.Add(parameterName);
+            com.Parameters.Add(parameterName, SqlDbType.Int).Value = cashIDs[i];
+        }
+
+        var tsql = $@"
+SELECT c.CashID,
+       ISNULL(c.EncID, 0) AS EncID,
+       ISNULL(d.Name, N'') AS DepName
+FROM dbo.Cash c
+LEFT JOIN dbo.Page p ON p.PageID = c.PageID
+LEFT JOIN dbo.Dep d ON d.DepID = p.DepID
+WHERE c.CashID IN ({string.Join(",", parameterNames)});";
+
+        var dt = new DataService().GetDataTableByText(CSet.cnStringHIS, com, tsql);
+        var receiptInfo = dt.AsEnumerable().ToDictionary(
+            row => row.Field<int>("CashID"),
+            row => new
+            {
+                EncID = row.Field<int>("EncID"),
+                DepName = row.Field<string>("DepName") ?? string.Empty
+            });
+
+        foreach (var receipt in receipts)
+        {
+            if (!receiptInfo.TryGetValue(receipt.CashID, out var info)) continue;
+            receipt.EncID = info.EncID;
+            receipt.DepName = info.DepName;
+        }
+    }
+
     public List<Models.Cash> CashListCRUDPortal(Models.Cash cash)
     {
         var com = new SqlCommand();

@@ -37,6 +37,7 @@ public class Cash
     public int SchID { get; set; } // int, not null
 
     public int PageID { get; set; } // int, not null
+    public string DepName { get; set; } = string.Empty;
     [MaxLength(16)] public string CashDate { get; set; } // nchar(16), not null
     [Description("نحوه پرداخت")] public int PayType { get; set; } // int, not null
     public int PayGroup { get; set; } // int, not null
