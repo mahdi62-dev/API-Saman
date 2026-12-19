@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 
@@ -68,6 +68,8 @@ public class Service
     [MaxLength(100)] public string MapIDB { get; set; }
     [MaxLength(16)] public string StartDate { get; set; }
     [MaxLength(16)] public string EndDate { get; set; }
+    // فعال بودن از دید نسخه‌بندی سرویس: نبود تاریخ پایان، مطابق CenterPrice.
+    public bool IsActive => string.IsNullOrWhiteSpace(EndDate);
     public bool IsTech { get; set; }
     public bool IsManualPrice { get; set; }
     public byte ServicePriceType { get; set; }
