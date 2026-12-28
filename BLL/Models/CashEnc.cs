@@ -59,6 +59,8 @@ public class CashEncPage
     public long RemainAmount { get; set; }
     public bool IsReadOnly { get; set; }
     public bool IsCash { get; set; }
+    // فقط پیشنهاد پزشک است و به‌معنای تخفیف ثبت‌شده یا مبلغ مالی نیست.
+    public string DiscountSuggestionCode { get; set; } = "";
 }
 
 public class CashEncReceiptGroup

@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 
 namespace BLL.Models;
@@ -36,6 +36,9 @@ public class DrVisit
 
 public record VisitItem
 {
+    // انتخاب پزشک برای کل پذیرش؛ مستقل از مبلغ/ثبت مالی تخفیف.
+    public string? DiscountSuggestionCode { get; set; }
+
     public bool IschemicHeartDisease { get; set; } // int, not null
     public bool HypertensiveHD { get; set; } // int, not null
     public bool PostChemotherapyDCM { get; set; } // int, not null
