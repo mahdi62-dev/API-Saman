@@ -1,4 +1,4 @@
-﻿using APP;
+using APP;
 using BLL.Models;
 using DAL;
 using Microsoft.Data.SqlClient;
@@ -56,7 +56,7 @@ public class EncInfo
                    ISNULL(dr.Name, N'') AS DrName,
                    ei.UserPersID,
                    e.StartDate AS EncStartDate,
-                   ISNULL(s.Name, N'') AS ServiceName,
+                   ISNULL(d.Name, N'') AS DepName,
                    ISNULL(ei.Note, N'') AS Note,
                    ISNULL(ei.SortID, ei.EncInfoID) AS SortID
             FROM dbo.EncInfo ei
@@ -64,15 +64,7 @@ public class EncInfo
             INNER JOIN dbo.Patient p ON p.PatientID = e.PatientID
             INNER JOIN dbo.ADR TInfoStatus ON TInfoStatus.ID = ei.InfoStatus AND TInfoStatus.ADID = 43
             LEFT JOIN dbo.vDr dr ON dr.DrID = ei.DrID
-            OUTER APPLY
-            (
-                SELECT TOP 1 s.Name
-                FROM dbo.Page pg
-                INNER JOIN dbo.ServiceReg sr ON sr.PageID = pg.PageID
-                INNER JOIN dbo.Service s ON s.ServiceID = sr.ServiceID
-                WHERE pg.EncID = ei.EncID
-                ORDER BY pg.PageID DESC, sr.SRID DESC
-            ) s
+            LEFT JOIN dbo.Dep d ON d.DepID = e.DepID
             WHERE ISNULL(ei.IsDisable, 0) = 0
               AND ei.InfoStatus IN (101, 102, 103)
               AND (@DepID <= 0 OR ei.DepID = @DepID)
