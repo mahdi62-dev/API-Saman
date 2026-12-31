@@ -1,4 +1,4 @@
-﻿using System.Data;
+using System.Data;
 using APP;
 using DAL;
 using Microsoft.Data.SqlClient;
@@ -199,6 +199,16 @@ public class SFHeartEcho
         if (dt.Rows.Count > 0)
             dRow = dt.Rows[0];
 
-        return _appConvertDRowToModel.CreateItemFromRow<Models.SFHeartEcho>(dRow);
+        var savedModel = _appConvertDRowToModel.CreateItemFromRow<Models.SFHeartEcho>(dRow);
+        if (savedModel is not null && savedModel.SFHeartEchoID > 0)
+        {
+            var transcriptCommand = new SqlCommand();
+            transcriptCommand.Parameters.AddWithValue("@SFHeartEchoID", savedModel.SFHeartEchoID);
+            transcriptCommand.Parameters.AddWithValue("@VoiceTranscript", SFHeartEcho.VoiceTranscript ?? string.Empty);
+            dalData.GetDataTableBySP(CSet.cnStringHIS, transcriptCommand, "spSFHeartEchoVoiceTranscriptSave");
+            savedModel.VoiceTranscript = SFHeartEcho.VoiceTranscript ?? string.Empty;
+        }
+
+        return savedModel;
     }
 }

@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 
 namespace BLL.Models;
@@ -199,6 +199,7 @@ public class SFHeartEcho
     [MaxLength(500)] public string PericardiumNote { get; set; } // nvarchar(500), null
     public string Recomendation { get; set; } // nvarchar(500), null
     public string RecomendationNote { get; set; } // nvarchar(500), null
+    public string VoiceTranscript { get; set; } = "";
     public string Conclusion { get; set; } = "";
     public int UserPersID { get; set; } // int, not null
 }
