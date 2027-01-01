@@ -1,4 +1,4 @@
-﻿using APP;
+using APP;
 using BLL.Models;
 using DAL;
 using Microsoft.Data.SqlClient;
@@ -108,6 +108,34 @@ ORDER BY SortID, ID";
 
         var dalData = new DataService();
         var dt = dalData.GetDataTableBySP(CSet.cnStringERP, com, "spADR");
+        return _appConvertDtToList.ConvertDataTable<Models.ADR>(dt);
+    }
+
+    public List<Models.ADR> ADRSettingsCUD(Models.ADR adr, int originalVal1)
+    {
+        var com = new SqlCommand();
+        com.Parameters.AddWithValue("@CRUD", adr.CRUD);
+        com.Parameters.AddWithValue("@ADID", adr.ADID);
+        com.Parameters.AddWithValue("@ID", adr.ID);
+        com.Parameters.AddWithValue("@OriginalVal1", originalVal1);
+        com.Parameters.AddWithValue("@Name", adr.Name);
+        com.Parameters.AddWithValue("@Name2", adr.Name2);
+        com.Parameters.AddWithValue("@Name3", adr.Name3);
+        com.Parameters.AddWithValue("@Explain", adr.Explain);
+        com.Parameters.AddWithValue("@IsDisable", adr.isDisable);
+        com.Parameters.AddWithValue("@ParentADID", adr.ParentADID);
+        com.Parameters.AddWithValue("@ParentID", adr.ParentID);
+        com.Parameters.AddWithValue("@GroupName", adr.GroupName);
+        com.Parameters.AddWithValue("@SortID", adr.SortID);
+        com.Parameters.AddWithValue("@GroupA", adr.GroupA);
+        com.Parameters.AddWithValue("@MapIDA", adr.MapIDA);
+        com.Parameters.AddWithValue("@Val1", adr.Val1);
+        com.Parameters.AddWithValue("@ValStr1", adr.ValStr1);
+        com.Parameters.AddWithValue("@Val2", adr.Val2);
+        com.Parameters.AddWithValue("@ValStr2", adr.ValStr2);
+        com.Parameters.AddWithValue("@CenterID", adr.CenterID);
+
+        var dt = _dalDataService.GetDataTableBySP(CSet.cnStringERP, com, "spADRSettingsCUD");
         return _appConvertDtToList.ConvertDataTable<Models.ADR>(dt);
     }
 

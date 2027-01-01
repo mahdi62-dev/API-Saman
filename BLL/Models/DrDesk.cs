@@ -1,4 +1,4 @@
-﻿namespace BLL.Models;
+namespace BLL.Models;
 
 public class DrDesk
 {
@@ -27,6 +27,7 @@ public class DrDeskEncDocuments
     public int ReportCount { get; set; }
     public int AttachCount { get; set; }
     public int IsService { get; set; }
+    public int IsStandaloneAttachment { get; set; }
 }
 
 public class DrDeskEncServiceHistory

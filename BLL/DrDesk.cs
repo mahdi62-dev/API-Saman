@@ -1,4 +1,4 @@
-﻿using System.Data;
+using System.Data;
 using APP;
 using BLL.Models;
 using DAL;
@@ -36,7 +36,27 @@ public class DrDesk
 
         var dalData = new DataService();
         var dt = dalData.GetDataTableBySP(CSet.cnStringHIS, com, "spDrDesk");
-        return _appConvertDtToList.ConvertDataTable<DrDeskEncDocuments>(dt);
+        var documents = _appConvertDtToList.ConvertDataTable<DrDeskEncDocuments>(dt);
+
+        // Add only unmapped attachment tags from ADID=63. Existing form-linked
+        // attachments continue to come from spDrDesk/vSFH unchanged.
+        var attachCommand = new SqlCommand();
+        attachCommand.Parameters.AddWithValue("@PatientID", DrDesk.PatientID);
+        attachCommand.Parameters.AddWithValue("@FuncType", 1);
+        var attachDt = dalData.GetDataTableBySP(CSet.cnStringHIS, attachCommand, "spDrDeskStandaloneAttach");
+        documents.AddRange(_appConvertDtToList.ConvertDataTable<DrDeskEncDocuments>(attachDt));
+        return documents;
+    }
+
+    public List<DrDeskEncServiceHistory> DrDeskStandaloneAttachmentHistoryCRUD(Models.DrDesk DrDesk)
+    {
+        var com = new SqlCommand();
+        com.Parameters.AddWithValue("@PatientID", DrDesk.PatientID);
+        com.Parameters.AddWithValue("@AttTagID", DrDesk.SFIDType);
+        com.Parameters.AddWithValue("@FuncType", 2);
+        var dalData = new DataService();
+        var dt = dalData.GetDataTableBySP(CSet.cnStringHIS, com, "spDrDeskStandaloneAttach");
+        return _appConvertDtToList.ConvertDataTable<DrDeskEncServiceHistory>(dt);
     }
 
     public List<DrDeskEncServiceHistory> DrDeskEncServiceHistoryCRUD(Models.DrDesk DrDesk)
